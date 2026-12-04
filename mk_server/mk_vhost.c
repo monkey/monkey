@@ -251,7 +251,7 @@ static inline int mk_vhost_fdt_close(struct mk_http_request *sr,
     struct vhost_fdt_hash_chain *hc;
 
     if (server->fdt == MK_FALSE || sr->vhost_fdt_enabled == MK_FALSE) {
-        if (sr->in_file.fd > 0) {
+        if (sr->in_file.fd >= 0) {
             return close(sr->in_file.fd);
         }
         return -1;
