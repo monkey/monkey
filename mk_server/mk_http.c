@@ -1302,7 +1302,11 @@ int mk_http_error(int http_status, struct mk_http_session *cs,
             if (fd == -1) {
                 break;
             }
-            /* This fd seems to be leaked, we need to verify this logic */
+            if (sr->in_file.fd >= 0) {
+                mk_vhost_close(sr, server);
+            }
+            sr->vhost_fdt_enabled = MK_FALSE;
+            sr->file_fd = fd;
 
             /* Outgoing headers */
             sr->headers.content_length = finfo.size;
