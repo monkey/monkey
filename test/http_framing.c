@@ -182,9 +182,84 @@ static void chunked_body(void)
     body_boundaries("POST", 1);
 }
 
+/*
+ * The server moves a request to a larger buffer when it outgrows the current
+ * one. A chunked body that is split across that move has to be parsed from
+ * the new buffer once the rest arrives.
+ */
+static void chunked_body_buffer_moved(void)
+{
+    const char *methods[] = {"GET", "POST"};
+    char message[512];
+    char decoded[7];
+    char *first;
+    char *second;
+    struct mk_http_parser parser;
+    struct mk_http_request req;
+    size_t decoded_len;
+    size_t split;
+    size_t m;
+    int len;
+    int ret;
+
+    for (m = 0; m < sizeof(methods) / sizeof(methods[0]); m++) {
+        len = snprintf(message, sizeof(message),
+                       "%s / HTTP/1.1\r\nHost: localhost\r\n"
+                       "Transfer-Encoding: chunked\r\n\r\n"
+                       "7\r\nabcdefg\r\n0\r\n\r\n", methods[m]);
+        TEST_ASSERT(len > 0 && (size_t) len < sizeof(message));
+
+        for (split = 1; split < (size_t) len; split++) {
+            /*
+             * Buffers sized for their content and terminated as the server
+             * does, so a read from the wrong one is visible.
+             */
+            first = malloc(split + 1);
+            second = malloc(len + 1);
+            TEST_ASSERT(first != NULL && second != NULL);
+            memcpy(first, message, split);
+            first[split] = '\0';
+
+            memset(&req, 0, sizeof(req));
+            mk_http_parser_init(&parser);
+            error_status = error_count = 0;
+
+            ret = mk_http_parser(&req, &parser, first, split, NULL);
+            TEST_CHECK(ret == MK_HTTP_PARSER_PENDING);
+
+            memcpy(second, message, len);
+            second[len] = '\0';
+            mk_http_parser_buffer_moved(&parser, first, split, second);
+            memset(first, 'x', split);
+
+            ret = mk_http_parser(&req, &parser, second, len, NULL);
+            TEST_CHECK(ret == MK_HTTP_PARSER_OK);
+            TEST_MSG("method: %s, split: %zu, result: %d", methods[m], split, ret);
+
+            if (ret == MK_HTTP_PARSER_OK) {
+                TEST_CHECK(error_count == 0);
+                TEST_CHECK(mk_http_parser_request_size(&parser, second, len) ==
+                           (size_t) len);
+
+                decoded_len = 0;
+                ret = mk_http_parser_chunked_decode_buf(&parser, second, len,
+                                                        decoded, sizeof(decoded),
+                                                        &decoded_len);
+                TEST_CHECK(ret == 0);
+                TEST_CHECK(decoded_len == 7);
+                TEST_CHECK(memcmp(decoded, "abcdefg", 7) == 0);
+            }
+
+            free(first);
+            free(second);
+        }
+    }
+}
+
 TEST_LIST = {
     {"framing validation at every split", framing_validation},
     {"fixed body boundaries at every split", fixed_body},
     {"chunked body boundaries at every split", chunked_body},
+    {"chunked body split across a buffer move", chunked_body_buffer_moved},
     {NULL, NULL}
 };
